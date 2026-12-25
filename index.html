@@ -2323,55 +2323,120 @@ async function printActs() {
   await waitImgs('#aList img', $('#aPrint'), 'Print / PDF');
   window.print();
 }
+/* ---------- DAILY REPORT STEWARD (WhatsApp: foto di atas, report di bawah) ---------- */
+const DR_FIELDS = [
+  ['drStaff', 'Staff issue', ''],
+  ['drEq', 'Equipment issue', ''],
+  ['drWaste', 'Waste product', ''],
+  ['drSauce', 'Total sauce dish (1 baris 1 outlet, isi jumlahnya)', 'Beach Club: \nUtopia: \nLBG: '],
+  ['drNote', 'Note', '']
+];
+const drKey = d => 'inv_dr_' + d;
+function drLoad(d) {
+  let v = {}; try { v = JSON.parse(ls(drKey(d)) || 'null') || {}; } catch (e) {}
+  let last = {}; try { last = JSON.parse(ls('inv_dr_last') || 'null') || {}; } catch (e) {}
+  return { v, last };
+}
+const enDate = d => { const x = new Date(d + 'T00:00:00'); return ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][x.getDay()] + ', ' + String(x.getDate()).padStart(2, '0') + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][x.getMonth()] + ' ' + x.getFullYear(); };
+async function toEnglish(texts) {
+  const idx = [], src = [];
+  texts.forEach((t, i) => { if (t && /[a-z]/i.test(t)) { idx.push(i); src.push(t); } });
+  if (!src.length) return texts.slice();
+  try {
+    const tr = await Promise.race([post({ action: 'translate', texts: src }), new Promise((_, rj) => setTimeout(() => rj(new Error('timeout')), 15000))]);
+    const out = texts.slice(); idx.forEach((k, j) => { if (tr && tr[j]) out[k] = tr[j]; }); return out;
+  } catch (e) { toast('Translate gagal – report dikirim apa adanya', 1); return texts.slice(); }
+}
 function shareActsWA() {
   if (!isSpv()) return toast('Supervisor only', 1);
   const list = actFiltered().slice().reverse();
   if (!list.length) return toast('Nothing to send', 1);
-  const c = s => list.filter(a => a.status === s).length;
-  const sec = $('#afSec').value;
-  const multiDay = $('#afFrom').value !== $('#afTo').value;
-  const lines = [
-    '*STEWARD DAILY ACTIVITY*',
-    actRange() + (sec ? ' | ' + sec : ''),
-    'Total ' + list.length + ' | Done ' + c('Done') + ' | In progress ' + c('In progress') + ' | Issue ' + c('Issue'),
-    ''
-  ];
-  list.forEach((a, i) => {
-    lines.push((i + 1) + '. *' + a.task + '* - ' + a.status);
-    const t = (a.start || a.end) ? (a.start || '?') + '-' + (a.end || '?') : '';
-    lines.push('   ' + [multiDay ? a.date : '', t, a.shift, a.section, a.by].filter(Boolean).join(' | '));
-    if (a.note) lines.push('   Note: ' + a.note);
-    const ph = actPhoto(a);
-    if (ph) lines.push('   Photo: ' + ph);
-  });
-  if (!multiDay && S.projects.length) {
-    const tp = projForDate($('#afFrom').value, list.map(a => ({ date: a.date, task: a.task, status: a.status, by: a.by })));
-    if (tp.length) {
-      lines.push('', '*Weekly project ' + weekday($('#afFrom').value) + ':*');
-      tp.forEach(p => lines.push('- ' + p.task + ': ' + p.state + (p.rec ? ' (' + p.rec.by + ')' : '')));
-    }
-  }
-  const issues = list.filter(a => a.status === 'Issue');
-  if (issues.length) {
-    lines.push('', '*Needs attention:*');
-    issues.forEach(a => lines.push('- ' + a.task + (a.section ? ' (' + a.section + ')' : '') + (a.note ? ': ' + a.note : '')));
-  }
-  lines.push('', 'Reported by ' + senderName());
-  const pt = projTasks().map(nk);
-  const rep = {
-    title: 'STEWARD DAILY ACTIVITY',
-    perEntry: true,
-    sub: actRange() + (sec ? '  ·  ' + sec : ''),
-    summary: 'Total ' + list.length + '  ·  Done ' + c('Done') + '  ·  In progress ' + c('In progress') + '  ·  Issue ' + c('Issue'),
-    footer: 'Reported by ' + senderName() + '  ·  ' + nowStamp(),
-    entries: list.map(a => ({
-      title: a.task + (pt.indexOf(nk(a.task)) > -1 ? ' (weekly)' : ''), status: a.status,
-      lines: [[multiDay ? shortDay(a.date) : '', (a.start || a.end) ? (a.start || '?') + '–' + (a.end || '?') : '', a.shift, a.section].filter(Boolean).join('  ·  '), 'By ' + a.by],
-      note: a.note, big: true,
-      photos: actPhoto(a) ? [['Photo', actPhoto(a)]] : []
-    }))
+  const d = $('#afFrom').value, { v, last } = drLoad(d);
+  const me = senderName(), pm = new Date().getHours() >= 14;
+  const spvM = v.spvM != null ? v.spvM : (!pm ? me : '');
+  const spvA = v.spvA != null ? v.spvA : (pm ? me : '');
+  const eqAuto = list.filter(a => a.status === 'Issue').map(a => a.task + (a.note ? ': ' + a.note : '')).join('\n');
+  const val = (id, def) => v[id] != null ? v[id]
+    : id === 'drSauce' ? (last.drSauce ? last.drSauce.replace(/:[ \t]*[^\n]*/g, ': ') : def)
+    : id === 'drEq' && eqAuto ? eqAuto : def;
+  openModal(`
+    <div class="mh"><h3>Steward Daily Activity</h3><button class="x" onclick="closeModal()">✕</button></div>
+    <div class="hint" style="margin:0 0 10px">${esc(enDate(d))} · Operational activity otomatis dari ${list.length} daily activity. Boleh diisi bahasa Indonesia – report otomatis jadi bahasa Inggris.</div>
+    <div class="two">
+      <label>Supervisor morning<input id="drSpvM" value="${esc(spvM)}" placeholder="-"></label>
+      <label>Supervisor afternoon<input id="drSpvA" value="${esc(spvA)}" placeholder="-"></label>
+    </div>
+    ${DR_FIELDS.map(([id, l, def]) => `<label>${l}<textarea id="${id}" rows="${id === 'drSauce' ? 4 : 2}" placeholder="-">${esc(val(id, def))}</textarea></label>`).join('')}
+    <button type="button" class="btn wa full lg" id="drGo" style="margin-top:6px">Lanjut – siapkan foto &amp; report</button>`);
+  const save = () => {
+    const o = { spvM: $('#drSpvM').value, spvA: $('#drSpvA').value };
+    DR_FIELDS.forEach(([id]) => o[id] = $('#' + id).value);
+    ls(drKey(d), JSON.stringify(o)); ls('inv_dr_last', JSON.stringify(o));
+    return o;
   };
-  waReport(rep, lines.slice(0, 3).concat('', 'Reported by ' + senderName()).join('\n'), lines.join('\n'), $('#aWa'), 'Steward-Activity-' + $('#afFrom').value);
+  $('#sheet').addEventListener('input', () => save());
+  $('#drGo').onclick = async () => {
+    const o = save(), go = $('#drGo');
+    const rows = t => String(t || '').split('\n').filter(x => x.trim()).map(x => ({ sub: /^\s+/.test(x), t: x.trim().replace(/^([-•*]|\d+[.)])\s*/, '').trim() })).filter(x => x.t && x.t !== '-');
+    const secs = ['drStaff', 'drEq', 'drWaste', 'drNote'].map(id => rows(o[id]));
+    const sauce = rows(o.drSauce).map(x => {                       // nama outlet tidak diterjemahkan
+      const m = x.t.match(/^([^:]+?)\s*:\s*(\d+)?\s*(?:pcs)?\s*(.*)$/i);
+      return m ? { sub: x.sub, name: m[1].trim(), qty: m[2] || '', rest: (m[3] || '').trim().replace(/^\((.*)\)$/, '$1').trim() } : { sub: x.sub, name: x.t, qty: '', rest: '' };
+    });
+    // kumpulkan semua teks bebas -> 1x terjemah
+    const src = [];
+    const add = t => { src.push(t || ''); return src.length - 1; };
+    const actI = list.map(a => ({ t: add(a.task), n: add(a.note) }));
+    const secI = secs.map(l => l.map(x => add(x.t)));
+    const sauI = sauce.map(x => add(x.rest));
+    go.disabled = true; go.textContent = 'Translating...';
+    const en = await toEnglish(src);
+    go.disabled = false; go.textContent = 'Lanjut – siapkan foto & report';
+    const cap = t => t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+
+    const L = [
+      '*STEWARD DAILY ACTIVITY*',
+      enDate(d),
+      '',
+      '*Supervisor On Duty*',
+      'Morning: ' + (o.spvM.trim() || '-'),
+      'Afternoon: ' + (o.spvA.trim() || '-'),
+      '',
+      '*Operational Activity*',
+      ''
+    ];
+    list.forEach((a, i) => {
+      const t = (a.start || a.end) ? (a.start || '?') + '–' + (a.end || '?') : '';
+      const info = [a.by, t].filter(Boolean).join(', ');
+      L.push((i + 1) + '. ' + cap(en[actI[i].t]) + (info ? ' (' + info + ')' : '') + (a.status !== 'Done' ? ' – _' + a.status + '_' : ''));
+      if (a.note) L.push('    _' + cap(en[actI[i].n]) + '_');
+    });
+    const block = (title, idxs) => {
+      L.push('', '', '*' + title + '*');
+      if (!idxs.length) L.push('-');
+      else idxs.forEach((k, j) => L.push((idxs.length > 1 ? (j + 1) + '. ' : '') + cap(en[k])));
+    };
+    block('Staff Issue', secI[0]);
+    block('Equipment Issue', secI[1]);
+    block('Waste Product', secI[2]);
+    L.push('', '', '*Total Sauce Dish*', '');
+    if (!sauce.length) L.push('-');
+    let n = 0;
+    sauce.forEach((x, i) => {
+      const line = x.name + ': ' + (x.qty ? x.qty + ' pcs' : '-') + (x.rest ? ' (' + en[sauI[i]] + ')' : '');
+      L.push(x.sub ? '    • ' + line : (++n) + '. ' + line);
+    });
+    L.push('', '*Note:*');
+    if (!secI[3].length) L.push('-'); else secI[3].forEach((k, j) => L.push((secI[3].length > 1 ? (j + 1) + '. ' : '') + cap(en[k])));
+    L.push('', 'That concludes today\'s steward daily activity report. Thank you for your support, and have a good night. 🙏🏽', '', 'Best regards,', '*' + senderName() + '*', 'Steward Supervisor');
+    const text = L.join('\n');
+    const rep = {
+      title: 'STEWARD DAILY ACTIVITY', perEntry: true, sub: enDate(d), summary: '', footer: '',
+      entries: list.map(a => ({ title: a.task, status: a.status, lines: [], note: '', photos: actPhoto(a) ? [['Photo', actPhoto(a)]] : [] }))
+    };
+    closeModal();
+    waReport(rep, text, text, $('#aWa'), 'Steward-Daily-Activity-' + d);
+  };
 }
 function xlsActs() {
   if (!isSpv()) return toast('Supervisor only', 1);
