@@ -383,10 +383,8 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
         <label>Date<input id="aDate" type="date"></label>
         <label>Shift<select id="aShift"></select></label>
       </div>
-      <div class="two">
-        <label>Section<input id="aSec" list="aSecList" placeholder="Choose or type section" autocomplete="off"><datalist id="aSecList"></datalist></label>
-        <label>Task<select id="aTask"></select></label>
-      </div>
+      <label>Section<input id="aSec" list="aSecList" placeholder="Choose or type section" autocomplete="off"><datalist id="aSecList"></datalist></label>
+      <label>Job description<input id="aTask" list="aTaskList" placeholder="Choose from the list or type the job done" autocomplete="off"><datalist id="aTaskList"></datalist></label>
       <div class="seg" id="aSeg">
         <button type="button" data-s="Done" class="on">Done</button>
         <button type="button" data-s="In progress">In progress</button>
@@ -608,7 +606,7 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
 <div id="toast"></div>
 
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbxzVhZFbhwYKZKc8Ui2c8DiAAoowoC39D9UYmbTfchxQvI_-DmDwPE-QQADeUI0cNOY/exec';
+const API = 'PASTE_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -704,7 +702,7 @@ async function doLogin() {
   try {
     const r = await post({ action: 'login', pin });
     if (r.role === 'qr') throw new Error('Wrong PIN');
-    ls('inv_pin', pin); ls('inv_role', r.role); S.role = r.role; S.me = r.name || '';
+    ls('inv_pin', pin); ls('inv_role', r.role); ls('inv_boot', null); S.role = r.role; S.me = r.name || ''; S.booting = true;
     $('#login').hidden = true;
     toast(r.admin ? 'Logged in as Admin' : 'Hi, ' + r.name + (r.role === 'spv' ? ' (Supervisor)' : ''));
     applyRole(); tab(isSpv() ? 'dash' : 'shome');
@@ -713,7 +711,7 @@ async function doLogin() {
   finally { btn.disabled = false; btn.textContent = 'Login'; }
 }
 function logout(silent) {
-  ls('inv_pin', null); ls('inv_role', null); S.role = ''; S.me = ''; S.tab = ''; S.lastTab = {};
+  ls('inv_pin', null); ls('inv_role', null); ls('inv_boot', null); S.role = ''; S.bootAt = 0; S.me = ''; S.tab = ''; S.lastTab = {};
   renderNav();
   closeModal();
   if (!silent) toast('Logged out');
@@ -943,44 +941,55 @@ function applyInv(inv) {
   if (S.sec && S.secs.indexOf(S.sec) < 0) S.sec = '';
   buildGroups();
 }
+// all start-up data comes in ONE request; the last copy is shown instantly while it refreshes
+function applyBoot(d) {
+  const t = todayStr(), acts = d.activities || [];
+  applyInv(d.list);
+  if (isSpv()) { S.log = d.log || []; S.closings = d.closing || []; }
+  S.actToday = acts.filter(a => a.date === t);
+  FJ.list = acts.filter(a => a.status === 'In progress');
+  PJ.today = S.projToday = d.projectStatus || [];
+  TMP.today = S.tempToday = d.temps || [];
+  S.bootAt = Date.now();
+  fillSecs(); fillReasons(); fillItems(); fillActSelects(); fillTempSelects();
+  if (isSpv()) {
+    renderChips(); renderDash(); renderList(); renderHis(); renderCloseInfo(); renderRecap();
+    if (!$('#lab').hidden) renderLabels();
+    if (!$('#opn').hidden) renderOpname();
+  }
+  applyRole();
+  if (!$('#shome').hidden) renderHome();
+  if (!$('#act').hidden) { renderTodayProj(); renderOpenJobs(); }
+  if (!$('#tmp').hidden) renderTempToday();
+}
+const fresh = () => S.booting || (S.bootAt && Date.now() - S.bootAt < 60000);
 async function load() {
   if (S.role === 'qr') return;
   if (!ls('inv_pin')) { showLogin(); return; }
   S.role = ls('inv_role') || S.role || 'staff';
   applyRole();
-  $('#sub').textContent = 'Loading...';
+  $('#sub').textContent = 'Updating...';
+  S.booting = true;
   try {
-    let inv, log = [], cl = [], act = [], pj = [], tp = [];
-    const t = todayStr();
-    if (isSpv()) {
-      [inv, log, cl, act, pj, tp] = await Promise.all([
-        get('list'), get('log', { limit: 3000 }), get('closing'),
-        get('activities', { from: t, to: t }).catch(() => []),
-        get('projectStatus', { from: t, to: t }).catch(() => []),
-        get('temps', { from: t, to: t }).catch(() => [])
-      ]);
-    } else inv = await get('list');
-    if (inv.role === 'qr') { logout(true); return; }
-    if (inv.role && inv.role !== S.role) {
-      S.role = inv.role; ls('inv_role', inv.role);
-      if (isSpv()) return load();             // role changed to supervisor: reload with full data
-    }
-    applyInv(inv);
-    S.log = log; S.closings = cl; S.actToday = act; S.projToday = pj; S.tempToday = tp;
-    fillSecs(); fillReasons(); fillItems(); fillActSelects(); fillTempSelects();
-    if (isSpv()) {
-      renderChips(); renderDash(); renderList(); renderHis(); renderCloseInfo(); renderRecap();
-      if (!$('#lab').hidden) renderLabels();
-      if (!$('#opn').hidden) renderOpname();
-    }
-    applyRole();
-    if (!$('#act').hidden) { loadActs(); loadTodayProj(); loadOpenJobs(); }
+    const d = await get('boot', { limit: 3000 });
+    if (d.list.role === 'qr') { logout(true); return; }
+    if (d.list.role && d.list.role !== S.role) { S.role = d.list.role; ls('inv_role', d.list.role); }
+    S.booting = false;
+    applyBoot(d);
+    try { localStorage.setItem('inv_boot', JSON.stringify(d)); } catch (e) { try { localStorage.removeItem('inv_boot'); } catch (x) {} }
+    if (!$('#act').hidden) loadActs();
     if (!$('#wpj').hidden) loadWeek();
-    if (!$('#tmp').hidden) { loadTemps(); loadTempToday(); }
-    if (!$('#shome').hidden) loadHome();
+    if (!$('#tmp').hidden) loadTemps();
     $('#sub').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     handleDeepLink();
-  } catch (e) { toast(e.message, 1); $('#sub').textContent = 'Failed to load'; }
+  } catch (e) { S.booting = false; toast(e.message, 1); $('#sub').textContent = 'Offline – showing last data'; }
+}
+function bootFromCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem('inv_boot') || 'null');
+    if (c && c.list && c.list.role === S.role) { applyBoot(c); $('#sub').textContent = 'Updating...'; return true; }
+  } catch (e) {}
+  return false;
 }
 
 function handleDeepLink() {
@@ -1512,6 +1521,162 @@ async function saveNew() {
   } catch (e) { toast(e.message, 1); btn.disabled = false; btn.textContent = 'Add item'; }
 }
 
+/* ---------- WHATSAPP REPORT AS IMAGE (with photos) ---------- */
+const RPT_COL = { Done: ['#e5f1ec', '#1f6f54'], OK: ['#e5f1ec', '#1f6f54'], 'In progress': ['#e8eef7', '#2b5797'], Issue: ['#fbecea', '#c0392b'], LOW: ['#fbecea', '#c0392b'], Missed: ['#fbecea', '#c0392b'], Pending: ['#fdf3e1', '#b26b00'], Upcoming: ['#eef0ee', '#55615a'] };
+const RW = 1080, RP = 36, RF = 'system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif';
+const photoId = u => (String(u || '').match(/\/d\/([\w-]{20,})/) || [])[1] || '';
+const nowStamp = () => new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function loadImgCors(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+async function loadPhotos(urls) {
+  const uniq = [...new Set(urls.filter(Boolean))], map = {};
+  await Promise.all(uniq.map(async u => {
+    try { map[u] = await Promise.race([loadImgCors(u), new Promise((_, rj) => setTimeout(rj, 8000))]); } catch (e) {}
+  }));
+  const miss = uniq.filter(u => !map[u] && photoId(u));
+  for (let i = 0; i < miss.length; i += 6) {                // fallback: photos through the Apps Script backend
+    const chunk = miss.slice(i, i + 6);
+    try {
+      const data = await get('photo', { ids: chunk.map(photoId).join(',') });
+      await Promise.all(chunk.map(async u => { const d = data && data[photoId(u)]; if (d) { try { map[u] = await loadImg(d); } catch (e) {} } }));
+    } catch (e) {}
+  }
+  return map;
+}
+function wrapLines(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/).filter(Boolean), out = [];
+  let line = '';
+  words.forEach(w => {
+    const t = line ? line + ' ' + w : w;
+    if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+  });
+  if (line) out.push(line);
+  return out;
+}
+function rrect(ctx, x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function drawCover(ctx, img, x, y, w, h) {
+  const sc = Math.max(w / img.width, h / img.height), sw = w / sc, sh = h / sc;
+  ctx.save(); rrect(ctx, x, y, w, h, 14); ctx.clip();
+  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, x, y, w, h);
+  ctx.restore();
+}
+function entryLayout(ctx, e) {
+  const iw = RW - RP * 2 - 48;
+  ctx.font = `700 34px ${RF}`; const tl = wrapLines(ctx, e.title, iw - 210);
+  ctx.font = `400 27px ${RF}`;
+  const ml = (e.lines || []).filter(Boolean).flatMap(l => wrapLines(ctx, l, iw));
+  const nl = e.note ? wrapLines(ctx, e.note, iw) : [];
+  const n = (e.photos || []).length, cols = n === 1 ? 2 : 3;
+  const sw = (iw - 16 * (cols - 1)) / cols, sh = Math.round(sw * 0.75);
+  const ph = n ? sh + 40 : 0;
+  const h = 26 + Math.max(tl.length * 44, 48) + 4 + ml.length * 36 + (nl.length ? 8 + nl.length * 36 : 0) + (ph ? 18 + ph : 0) + 22;
+  return { tl, ml, nl, h, sw, sh };
+}
+function drawEntry(ctx, e, L, y, imgs) {
+  const x = RP, w = RW - RP * 2, ix = x + 24;
+  ctx.fillStyle = '#ffffff'; rrect(ctx, x, y, w, L.h, 22); ctx.fill();
+  ctx.strokeStyle = '#dfe4df'; ctx.lineWidth = 2; ctx.stroke();
+  let cy = y + 26;
+  if (e.status) {
+    ctx.font = `700 25px ${RF}`;
+    const tw = ctx.measureText(e.status).width + 36, c = RPT_COL[e.status] || ['#eef0ee', '#333'];
+    ctx.fillStyle = c[0]; rrect(ctx, x + w - 24 - tw, cy, tw, 46, 23); ctx.fill();
+    ctx.fillStyle = c[1]; ctx.textBaseline = 'middle'; ctx.fillText(e.status, x + w - 24 - tw + 18, cy + 24);
+  }
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = '#1d2621'; ctx.font = `700 34px ${RF}`;
+  L.tl.forEach(t => { ctx.fillText(t, ix, cy); cy += 44; });
+  if (L.tl.length * 44 < 48) cy += 48 - L.tl.length * 44;
+  cy += 4;
+  ctx.fillStyle = '#5f6b64'; ctx.font = `400 27px ${RF}`;
+  L.ml.forEach(t => { ctx.fillText(t, ix, cy); cy += 36; });
+  if (L.nl.length) { cy += 8; ctx.fillStyle = '#1d2621'; L.nl.forEach(t => { ctx.fillText(t, ix, cy); cy += 36; }); }
+  if ((e.photos || []).length) {
+    cy += 18;
+    e.photos.slice(0, 3).forEach(([lbl, u], i) => {
+      const px = ix + i * (L.sw + 16), img = imgs[u];
+      if (img) drawCover(ctx, img, px, cy, L.sw, L.sh);
+      else {
+        ctx.fillStyle = '#eef1ee'; rrect(ctx, px, cy, L.sw, L.sh, 14); ctx.fill();
+        ctx.fillStyle = '#9aa59e'; ctx.font = `400 22px ${RF}`; ctx.fillText('photo not available', px + 18, cy + L.sh / 2 - 11);
+      }
+      ctx.fillStyle = '#5f6b64'; ctx.font = `600 23px ${RF}`; ctx.fillText(lbl, px, cy + L.sh + 8);
+    });
+  }
+}
+async function buildReportImages(rep, imgs) {
+  const c = document.createElement('canvas'), ctx = c.getContext('2d');
+  const HEAD = 214, FOOT = 76, GAP = 18, MAXH = 2200;
+  const lays = rep.entries.map(e => entryLayout(ctx, e));
+  const pages = []; let cur = [], h = HEAD + FOOT;
+  rep.entries.forEach((e, i) => {
+    const eh = lays[i].h + GAP;
+    if (cur.length && h + eh > MAXH) { pages.push(cur); cur = []; h = HEAD + FOOT; }
+    cur.push(i); h += eh;
+  });
+  if (cur.length) pages.push(cur);
+  const blobs = [];
+  for (let p = 0; p < pages.length; p++) {
+    const idx = pages[p];
+    const H = HEAD + FOOT + idx.reduce((a, i) => a + lays[i].h + GAP, 0);
+    c.width = RW; c.height = H;
+    ctx.fillStyle = '#f2f4f2'; ctx.fillRect(0, 0, RW, H);
+    ctx.fillStyle = '#1f6f54'; ctx.fillRect(0, 0, RW, HEAD - 22);
+    ctx.textBaseline = 'top'; ctx.fillStyle = '#ffffff'; ctx.font = `700 44px ${RF}`;
+    ctx.fillText(rep.title, RP, 30);
+    ctx.font = `400 29px ${RF}`;
+    ctx.fillText(rep.sub + (pages.length > 1 ? '   ·   Page ' + (p + 1) + '/' + pages.length : ''), RP, 90);
+    ctx.font = `600 27px ${RF}`; ctx.fillStyle = '#cfe8dd';
+    wrapLines(ctx, rep.summary, RW - RP * 2).slice(0, 1).forEach(t => ctx.fillText(t, RP, 136));
+    let y = HEAD;
+    idx.forEach(i => { drawEntry(ctx, rep.entries[i], lays[i], y, imgs); y += lays[i].h + GAP; });
+    ctx.fillStyle = '#5f6b64'; ctx.font = `400 25px ${RF}`;
+    ctx.fillText(rep.footer, RP, y + 16);
+    blobs.push(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86)));
+  }
+  return blobs;
+}
+// step 1 (button): build the report image(s) – step 2 (in the popup): share to WhatsApp with the images
+async function waReport(rep, caption, fullText, btn, fname) {
+  if (!rep.entries.length) return toast('Nothing to send', 1);
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Loading photos...';
+  try {
+    const imgs = await loadPhotos(rep.entries.flatMap(e => (e.photos || []).map(x => x[1])));
+    btn.textContent = 'Building report...';
+    const blobs = await buildReportImages(rep, imgs);
+    const files = blobs.map((b, i) => new File([b], fname + (blobs.length > 1 ? '-' + (i + 1) : '') + '.jpg', { type: 'image/jpeg' }));
+    const urls = files.map(f => URL.createObjectURL(f));
+    const canShare = !!(navigator.canShare && navigator.canShare({ files }));
+    openModal(`
+      <div class="mh"><h3>WhatsApp report</h3><button class="x" onclick="closeModal()">✕</button></div>
+      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
+      ${urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
+      <button type="button" class="btn wa full lg" id="shImg">Share to WhatsApp</button>
+      <button type="button" class="btn ghost full" id="shTxt" style="margin-top:8px">Send text only</button>`);
+    $('#shImg').onclick = async () => {
+      if (canShare) {
+        try { await navigator.share({ files, text: caption }); closeModal(); }
+        catch (e) {
+          if (e.name === 'AbortError') return;
+          try { await navigator.share({ files }); closeModal(); } catch (e2) { if (e2.name !== 'AbortError') toast(e2.message, 1); }
+        }
+      } else {
+        files.forEach((f, i) => { const a = document.createElement('a'); a.href = urls[i]; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
+        toast('Image downloaded – attach it in WhatsApp');
+        window.open('https://wa.me/?text=' + encodeURIComponent(caption), '_blank');
+      }
+    };
+    $('#shTxt').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(fullText), '_blank');
+  } catch (e) { toast(e.message, 1); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
 /* ---------- STAFF HOME ---------- */
 async function loadHome() {
   const t = todayStr(), h = new Date().getHours();
@@ -1528,6 +1693,10 @@ async function loadHome() {
   renderHome();
 }
 function renderHome() {
+  $('#hGreet').textContent = (() => { const h = new Date().getHours(); return (h < 11 ? 'Selamat pagi' : h < 15 ? 'Selamat siang' : h < 18 ? 'Selamat sore' : 'Selamat malam') + ','; })();
+  $('#hName').textContent = S.me || 'Staff';
+  $('#hTodayT').textContent = 'Tugas hari ini · ' + HARI[new Date().getDay()];
+  if (!S.bootAt) return;
   const jobs = FJ.list.length, bj = $('#hbJobs');
   bj.hidden = !jobs; bj.textContent = jobs;
   const bt = $('#hbTemp');
@@ -1596,9 +1765,7 @@ function renderTodayProj() {
 function startProject(i) {
   const p = PJ.todayList[i]; if (!p) return;
   $('#aDate').value = todayStr();
-  const sel = $('#aTask');
-  const opt = [...sel.options].find(o => nk(o.value) === nk(p.task));
-  if (opt) sel.value = opt.value;
+  $('#aTask').value = p.task;
   setActStatus('In progress');
   $('#aForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
   toast('Project selected – take the Before photo and save');
@@ -1652,7 +1819,19 @@ function shareWeekWA() {
     lines.push('');
   });
   lines.push('Reported by ' + senderName());
-  window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+  const rep = {
+    title: 'STEWARD WEEKLY CLEANING PROJECT',
+    sub: dayLabel(PJ.wk) + ' – ' + dayLabel(addDays(PJ.wk, 6)),
+    summary: 'Done ' + c('Done') + ' of ' + all.length + '  ·  Missed ' + c('Missed') + '  ·  Issue ' + c('Issue'),
+    footer: 'Reported by ' + senderName() + '  ·  ' + nowStamp(),
+    entries: wd.flatMap(x => x.list.map(p => ({
+      title: x.day + ' ' + shortDay(x.date) + ' – ' + p.task, status: p.state,
+      lines: [p.rec ? 'By ' + p.rec.by + (p.rec.start || p.rec.end ? '  ·  ' + (p.rec.start || '?') + '–' + (p.rec.end || '?') : '') : ''],
+      note: p.rec && p.rec.note ? p.rec.note : '',
+      photos: p.rec && p.rec.photo ? [['Photo', p.rec.photo]] : []
+    })))
+  };
+  waReport(rep, lines.slice(0, 3).concat('', 'Reported by ' + senderName()).join('\n'), lines.join('\n'), $('#wWa'), 'Weekly-Project-' + PJ.wk);
 }
 function printWeek() {
   if (!isSpv()) return toast('Supervisor only', 1);
@@ -1837,7 +2016,20 @@ function shareTempsWA() {
     if (x.corrective) lines.push('   Action: ' + x.corrective);
   });
   lines.push('', 'Reported by ' + senderName());
-  window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+  const rep = {
+    title: 'DISHWASHER TEMPERATURE LOG',
+    sub: tRange(),
+    summary: 'Checks ' + list.length + '  ·  OK ' + (list.length - low.length) + '  ·  Below standard ' + low.length,
+    footer: 'Reported by ' + senderName() + '  ·  ' + nowStamp(),
+    entries: list.map(x => ({
+      title: [multiDay ? shortDay(x.date) : '', x.time, x.shift, multi ? x.machine : ''].filter(Boolean).join(' · '),
+      status: x.status,
+      lines: ['Wash ' + x.wash + '°C  ·  Rinse ' + x.rinse + '°C   (std ≥ ' + x.minWash + ' / ≥ ' + x.minRinse + ')', 'Checked by ' + x.by],
+      note: [x.corrective ? 'Action: ' + x.corrective : '', x.note].filter(Boolean).join(' · '),
+      photos: x.photo ? [['Display', x.photo]] : []
+    }))
+  };
+  waReport(rep, lines.slice(0, 3).concat('', 'Reported by ' + senderName()).join('\n'), lines.join('\n'), $('#tWa'), 'Dishwasher-Temp-' + $('#tfFrom').value);
 }
 $('#tMachine').onchange = showTempStd;
 $('#tWash').oninput = showTempStd;
@@ -1893,11 +2085,7 @@ function fillActSelects() {
   };
   set('#aShift', S.shifts, '— shift —');
   const pt = projTasks(), daily = S.tasks.filter(t => !pt.some(p => nk(p) === nk(t)));
-  const ts = $('#aTask'), tv = ts.value;
-  ts.innerHTML = '<option value="">— choose task —</option>'
-    + (pt.length ? `<optgroup label="Weekly project">${pt.map(x => `<option>${esc(x)}</option>`).join('')}</optgroup>` : '')
-    + (daily.length ? `<optgroup label="Daily tasks">${daily.map(x => `<option>${esc(x)}</option>`).join('')}</optgroup>` : '');
-  if (tv && [...ts.options].some(o => o.value === tv)) ts.value = tv;
+  $('#aTaskList').innerHTML = pt.concat(daily).map(x => `<option value="${esc(x)}"></option>`).join('');
   set('#afTask', allTasks(), 'All tasks');
   set('#afSec', actSecList(), 'All sections');
   $('#aSecList').innerHTML = S.secs.map(s => `<option value="${esc(s)}"></option>`).join('');
@@ -1925,11 +2113,14 @@ function resetActForm() {
   setActStatus('Done');
 }
 async function submitActivity() {
-  const date = $('#aDate').value, task = $('#aTask').value;
+  const date = $('#aDate').value;
+  let task = $('#aTask').value.trim().replace(/\s+/g, ' ');
+  const known = allTasks().find(t => nk(t) === nk(task));
+  if (known) task = known;
   const section = $('#aSec').value.trim().replace(/\s+/g, ' ');
   if (!date) return toast('Choose the date', 1);
   if (!section) return toast('Choose or type the section', 1);
-  if (!task) return toast('Choose the task', 1);
+  if (!task) return toast('Choose or type the job description', 1);
   let by = S.me || '';
   if (isSpv() && !S.me) {
     by = $('#aBy').value.trim();
@@ -2045,6 +2236,10 @@ async function loadActs() {
   try {
     ACT.list = await get('activities', { from, to });
     if (from === todayStr() && to === todayStr() && isSpv()) S.actToday = ACT.list;
+    const ft = $('#afTask'), ftv = ft.value, tl = allTasks();
+    ACT.list.forEach(a => { if (a.task && !tl.some(t => nk(t) === nk(a.task))) tl.push(a.task); });
+    ft.innerHTML = '<option value="">All tasks</option>' + tl.map(x => `<option>${esc(x)}</option>`).join('');
+    if (ftv && tl.indexOf(ftv) > -1) ft.value = ftv;
     const staff = [...new Set(ACT.list.map(a => a.by).filter(String))].sort();
     const s = $('#afStaff'), v = s.value;
     s.innerHTML = '<option value="">All staff</option>' + staff.map(x => `<option>${esc(x)}</option>`).join('');
@@ -2134,7 +2329,20 @@ function shareActsWA() {
     issues.forEach(a => lines.push('- ' + a.task + (a.section ? ' (' + a.section + ')' : '') + (a.note ? ': ' + a.note : '')));
   }
   lines.push('', 'Reported by ' + senderName());
-  window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+  const pt = projTasks().map(nk);
+  const rep = {
+    title: 'STEWARD DAILY ACTIVITY',
+    sub: actRange() + (sec ? '  ·  ' + sec : ''),
+    summary: 'Total ' + list.length + '  ·  Done ' + c('Done') + '  ·  In progress ' + c('In progress') + '  ·  Issue ' + c('Issue'),
+    footer: 'Reported by ' + senderName() + '  ·  ' + nowStamp(),
+    entries: list.map(a => ({
+      title: a.task + (pt.indexOf(nk(a.task)) > -1 ? ' (weekly)' : ''), status: a.status,
+      lines: [[multiDay ? shortDay(a.date) : '', (a.start || a.end) ? (a.start || '?') + '–' + (a.end || '?') : '', a.shift, a.section].filter(Boolean).join('  ·  '), 'By ' + a.by],
+      note: a.note,
+      photos: PH_KEYS.filter(([k]) => a[k]).map(([k, l]) => [l, a[k]])
+    }))
+  };
+  waReport(rep, lines.slice(0, 3).concat('', 'Reported by ' + senderName()).join('\n'), lines.join('\n'), $('#aWa'), 'Steward-Activity-' + $('#afFrom').value);
 }
 function xlsActs() {
   if (!isSpv()) return toast('Supervisor only', 1);
@@ -2738,10 +2946,10 @@ function tab(t) {
   if (t === 'rec') renderRecap();
   if (t === 'lab') renderLabels();
   if (t === 'opn') renderOpname();
-  if (t === 'act') { fillActSelects(); loadActs(); loadTodayProj(); loadOpenJobs(); }
+  if (t === 'act') { fillActSelects(); loadActs(); if (fresh()) { renderTodayProj(); renderOpenJobs(); } else { loadTodayProj(); loadOpenJobs(); } }
   if (t === 'wpj') loadWeek();
-  if (t === 'tmp') { fillTempSelects(); loadTemps(); loadTempToday(); }
-  if (t === 'shome') loadHome();
+  if (t === 'tmp') { fillTempSelects(); loadTemps(); if (fresh()) renderTempToday(); else loadTempToday(); }
+  if (t === 'shome') { if (fresh()) renderHome(); else loadHome(); }
   scrollTo(0, 0);
 }
 $('#q').oninput = () => {
@@ -2799,7 +3007,10 @@ enhanceCams();
 if (QR.key && (DEEP.code || DEEP.item) && ls('inv_role') !== 'spv') {
   startQr();                                   // scan label: item detail + Broken/Lost, ID/PIN after tapping
 } else if (ls('inv_pin')) {
-  S.role = ls('inv_role') || 'staff'; applyRole(); tab(isSpv() ? 'dash' : 'shome'); load();
+  S.role = ls('inv_role') || 'staff';
+  if (!bootFromCache()) { S.booting = true; applyRole(); }
+  tab(isSpv() ? 'dash' : 'shome');
+  load();
 } else {
   showLogin();
 }
