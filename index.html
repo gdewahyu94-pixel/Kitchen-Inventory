@@ -102,6 +102,7 @@ label input,label select,label textarea{margin-top:4px}
 .tbl tr.cur td{background:var(--pri2);font-weight:700}
 .edit-box{border:1px solid var(--line);border-radius:10px;padding:14px 14px 4px;margin-bottom:12px}
 .edit-box h4{margin:0 0 10px}
+.pgrid.one{grid-template-columns:1fr}.pgrid.one .pslot{max-width:260px}
 .pgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
 .pslot{display:flex;flex-direction:column;gap:6px;border:1.5px dashed #c9d2cc;border-radius:10px;padding:8px;margin:0;text-align:center;font-size:12px;font-weight:600;color:var(--ink);background:var(--bg2)}
 .pslot img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;display:block}
@@ -365,7 +366,7 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
   <section id="act" hidden>
     <div class="card open noprint" id="ojCard" hidden>
       <h3 id="ojTitle">My open jobs</h3>
-      <div class="hint" style="margin:-4px 0 4px">Finish the job by adding the After photo.</div>
+      <div class="hint" style="margin:-4px 0 4px">Tap Finish when the job is done.</div>
       <div id="ojList"></div>
     </div>
 
@@ -393,10 +394,8 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
       <label id="aByWrap">Done by<input id="aBy"></label>
       <div class="who" id="aWho" hidden></div>
       <div class="meta" style="margin:0 0 6px" id="aPhotoHint"></div>
-      <div class="pgrid">
-        <label class="pslot"><span>Before</span><img id="aP1v" hidden><div class="pe" id="aP1e">+</div><div class="pt" id="aP1t"></div><input id="aP1" type="file" accept="image/*"></label>
-        <label class="pslot"><span>During</span><img id="aP2v" hidden><div class="pe" id="aP2e">+</div><div class="pt" id="aP2t"></div><input id="aP2" type="file" accept="image/*"></label>
-        <label class="pslot"><span>After</span><img id="aP3v" hidden><div class="pe" id="aP3e">+</div><div class="pt" id="aP3t"></div><input id="aP3" type="file" accept="image/*"></label>
+      <div class="pgrid one">
+        <label class="pslot"><span>Photo</span><img id="aP1v" hidden><div class="pe" id="aP1e">📷</div><div class="pt" id="aP1t"></div><input id="aP1" type="file" accept="image/*"></label>
       </div>
       <div class="atimes" id="aTimes"></div>
       <label>Note<textarea id="aNote" rows="2" placeholder="e.g. dish machine descaled, grease trap emptied"></textarea></label>
@@ -1571,8 +1570,8 @@ function entryLayout(ctx, e) {
   ctx.font = `400 27px ${RF}`;
   const ml = (e.lines || []).filter(Boolean).flatMap(l => wrapLines(ctx, l, iw));
   const nl = e.note ? wrapLines(ctx, e.note, iw) : [];
-  const n = (e.photos || []).length, cols = n === 1 ? 2 : 3;
-  const sw = (iw - 16 * (cols - 1)) / cols, sh = Math.round(sw * 0.75);
+  const n = (e.photos || []).length, cols = n === 1 ? (e.big ? 1 : 2) : 3;
+  const sw = (iw - 16 * (cols - 1)) / cols, sh = Math.round(sw * (e.big ? 1 : 0.75));
   const ph = n ? sh + 40 : 0;
   const h = 26 + Math.max(tl.length * 44, 48) + 4 + ml.length * 36 + (nl.length ? 8 + nl.length * 36 : 0) + (ph ? 18 + ph : 0) + 22;
   return { tl, ml, nl, h, sw, sh };
@@ -1614,12 +1613,13 @@ async function buildReportImages(rep, imgs) {
   const HEAD = 214, FOOT = 76, GAP = 18, MAXH = 2200;
   const lays = rep.entries.map(e => entryLayout(ctx, e));
   const pages = []; let cur = [], h = HEAD + FOOT;
-  rep.entries.forEach((e, i) => {
+  if (rep.perEntry) rep.entries.forEach((e, i) => pages.push([i]));        // 1 gambar per activity
+  else rep.entries.forEach((e, i) => {
     const eh = lays[i].h + GAP;
     if (cur.length && h + eh > MAXH) { pages.push(cur); cur = []; h = HEAD + FOOT; }
     cur.push(i); h += eh;
   });
-  if (cur.length) pages.push(cur);
+  if (!rep.perEntry && cur.length) pages.push(cur);
   const blobs = [];
   for (let p = 0; p < pages.length; p++) {
     const idx = pages[p];
@@ -1630,7 +1630,7 @@ async function buildReportImages(rep, imgs) {
     ctx.textBaseline = 'top'; ctx.fillStyle = '#ffffff'; ctx.font = `700 44px ${RF}`;
     ctx.fillText(rep.title, RP, 30);
     ctx.font = `400 29px ${RF}`;
-    ctx.fillText(rep.sub + (pages.length > 1 ? '   ·   Page ' + (p + 1) + '/' + pages.length : ''), RP, 90);
+    ctx.fillText(rep.sub + (pages.length > 1 ? '   ·   ' + (rep.perEntry ? '' : 'Page ') + (p + 1) + '/' + pages.length : ''), RP, 90);
     ctx.font = `600 27px ${RF}`; ctx.fillStyle = '#cfe8dd';
     wrapLines(ctx, rep.summary, RW - RP * 2).slice(0, 1).forEach(t => ctx.fillText(t, RP, 136));
     let y = HEAD;
@@ -1644,28 +1644,40 @@ async function buildReportImages(rep, imgs) {
 // step 1 (button): build the report image(s) – step 2 (in the popup): share to WhatsApp with the images
 async function waReport(rep, caption, fullText, btn, fname) {
   if (!rep.entries.length) return toast('Nothing to send', 1);
+  if (rep.perEntry) {                                   // hanya job yang ada fotonya, 1 foto per job
+    rep = Object.assign({}, rep, { entries: rep.entries.filter(e => (e.photos || []).length) });
+    if (!rep.entries.length) { window.open('https://wa.me/?text=' + encodeURIComponent(fullText), '_blank'); return; }
+  }
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = 'Loading photos...';
   try {
     const imgs = await loadPhotos(rep.entries.flatMap(e => (e.photos || []).map(x => x[1])));
     btn.textContent = 'Building report...';
     const blobs = await buildReportImages(rep, imgs);
-    const files = blobs.map((b, i) => new File([b], fname + (blobs.length > 1 ? '-' + (i + 1) : '') + '.jpg', { type: 'image/jpeg' }));
+    const safe = t => String(t || '').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40);
+    const files = blobs.map((b, i) => new File([b], (rep.perEntry ? (i + 1) + '-' + safe(rep.entries[i].title) : fname + (blobs.length > 1 ? '-' + (i + 1) : '')) + '.jpg', { type: 'image/jpeg' }));
     const urls = files.map(f => URL.createObjectURL(f));
     const canShare = !!(navigator.canShare && navigator.canShare({ files }));
     openModal(`
       <div class="mh"><h3>WhatsApp report</h3><button class="x" onclick="closeModal()">✕</button></div>
-      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
+      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job). Setelah foto terkirim, kirim daily report-nya.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
       ${urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
       <button type="button" class="btn wa full lg" id="shImg">Share to WhatsApp</button>
       <button type="button" class="btn ghost full" id="shTxt" style="margin-top:8px">Send text only</button>`);
+    const step2 = () => {                                // langkah 2: daily report teks di bawah foto
+      $('#shImg').outerHTML = '<div class="hint" style="margin:0 0 8px;color:var(--ok,#1f6f54)"><b>✓ Foto terkirim.</b> Lanjut kirim daily report ke grup yang sama.</div>';
+      const t = $('#shTxt'); t.className = 'btn wa full lg'; t.textContent = 'Kirim Daily Report';
+    };
     $('#shImg').onclick = async () => {
       if (canShare) {
-        try { await navigator.share({ files, text: caption }); closeModal(); }
+        try { await navigator.share(rep.perEntry ? { files } : { files, text: caption }); rep.perEntry ? step2() : closeModal(); }
         catch (e) {
           if (e.name === 'AbortError') return;
-          try { await navigator.share({ files }); closeModal(); } catch (e2) { if (e2.name !== 'AbortError') toast(e2.message, 1); }
+          try { await navigator.share({ files }); rep.perEntry ? step2() : closeModal(); } catch (e2) { if (e2.name !== 'AbortError') toast(e2.message, 1); }
         }
+      } else if (rep.perEntry) {
+        files.forEach((f, i) => { const a = document.createElement('a'); a.href = urls[i]; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
+        toast('Foto terunduh – kirim di WhatsApp, lalu tap Kirim Daily Report'); step2();
       } else {
         files.forEach((f, i) => { const a = document.createElement('a'); a.href = urls[i]; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
         toast('Image downloaded – attach it in WhatsApp');
@@ -2044,6 +2056,9 @@ $('#tWa').onclick = shareTempsWA;
 
 /* ---------- DAILY ACTIVITY STEWARD ---------- */
 const PH_KEYS = [['before', 'Before', '#aP1'], ['during', 'During', '#aP2'], ['after', 'After', '#aP3']];
+const FORM_KEYS = [['before', 'Photo', '#aP1']];   // daily activity: 1 photo only
+const actPhoto = a => a.after || a.during || a.before || '';
+const actPhotos = a => { const l = PH_KEYS.filter(([k]) => a[k]); return l.length === 1 ? [['Photo', a[l[0][0]]]] : l.map(([k, n]) => [n, a[k]]); };
 function actSecList() {
   const set = new Set(S.secs);
   ACT.list.forEach(a => { if (a.section) set.add(a.section); });
@@ -2062,21 +2077,18 @@ function photoTime(f) {
 }
 // start = Before photo (or earliest photo); end = After photo (or latest photo, or save time when Done)
 function actTimes() {
-  const p = ACT.ptime, all = PH_KEYS.map(([k]) => p[k]).filter(Boolean).sort();
-  if (!all.length) return { start: '', end: '' };
-  const start = p.before || all[0];
-  if (ACT.status === 'In progress') return { start, end: '' };
-  let end = p.after || (all.length > 1 ? all[all.length - 1] : '');
-  if (!end && ACT.status === 'Done') end = nowTime();
-  return { start, end };
+  const t = ACT.ptime.before;
+  if (ACT.status === 'In progress') return { start: t || nowTime(), end: '' };
+  if (!t) return { start: '', end: '' };
+  return { start: t, end: ACT.status === 'Done' ? (t > nowTime() ? t : nowTime()) : '' };
 }
 function showActTimes() {
   const x = actTimes(), later = ACT.status === 'In progress';
   $('#aTimes').innerHTML = CLOCK_SVG + (x.start
-    ? `<span>Start <b>${x.start}</b> &nbsp;·&nbsp; Finish <b>${x.end || (later ? 'after the After photo' : '-')}</b> <span class="meta">(auto from photos)</span></span>`
-    : '<span>Start &amp; finish time are recorded automatically from the photo times.</span>');
+    ? `<span>Start <b>${x.start}</b> &nbsp;·&nbsp; Finish <b>${x.end || (later ? 'when finished' : '-')}</b> <span class="meta">(auto)</span></span>`
+    : '<span>Start &amp; finish time are recorded automatically from the photo time.</span>');
 }
-function actBtnLabel() { return ACT.status === 'In progress' ? 'Save – add After photo later' : 'Save activity'; }
+function actBtnLabel() { return ACT.status === 'In progress' ? 'Save – finish later' : 'Save activity'; }
 function fillActSelects() {
   const set = (id, list, first) => {
     const s = $(id), v = s.value;
@@ -2102,14 +2114,14 @@ function setActStatus(s) {
   document.querySelectorAll('#aSeg button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
   $('#aSubmit').textContent = actBtnLabel();
   $('#aPhotoHint').innerHTML = s === 'In progress'
-    ? 'Take the <b>Before</b> photo now and save. Add the <b>After</b> photo later from <b>Open jobs</b> when the job is finished.'
-    : 'Work photos <b>(min. 1)</b> – camera or gallery. Job not finished yet? Choose <b>In progress</b> and add the After photo later.';
+    ? 'Photo optional now. Finish the job later from <b>Open jobs</b> (add the photo there if not yet taken).'
+    : '<b>1 work photo (required)</b> – camera or gallery. Job not finished yet? Choose <b>In progress</b>.';
   showActTimes();
 }
 function resetActForm() {
   $('#aNote').value = ''; $('#aTask').value = '';
   ACT.ptime = {};
-  PH_KEYS.forEach(([, , id]) => { $(id).value = ''; $(id + 'v').hidden = true; $(id + 'e').hidden = false; $(id + 't').textContent = ''; });
+  FORM_KEYS.forEach(([, , id]) => { $(id).value = ''; $(id + 'v').hidden = true; $(id + 'e').hidden = false; $(id + 't').textContent = ''; });
   setActStatus('Done');
 }
 async function submitActivity() {
@@ -2127,8 +2139,8 @@ async function submitActivity() {
     if (!by) return toast('Fill "Done by"', 1);
     ls('inv_by', by);
   }
-  const files = PH_KEYS.map(([k, , id]) => [k, $(id).files[0]]);
-  if (!files.some(([, f]) => f)) return toast(ACT.status === 'In progress' ? 'Take the Before photo first' : 'Add at least 1 work photo', 1);
+  const files = FORM_KEYS.map(([k, , id]) => [k, $(id).files[0]]);
+  if (ACT.status !== 'In progress' && !files.some(([, f]) => f)) return toast('Add the work photo', 1);
   const later = ACT.status === 'In progress';
   const { start, end } = actTimes();
   const btn = $('#aSubmit'); btn.disabled = true; btn.textContent = 'Uploading photos...';
@@ -2166,7 +2178,7 @@ function renderOpenJobs() {
   $('#ojTitle').textContent = (isSpv() ? 'Open jobs' : 'My open jobs') + ' (' + L.length + ')';
   $('#ojList').innerHTML = L.map((a, i) => `
     <div class="prow">
-      ${thumb(a.before || a.during, 'th sm')}
+      ${thumb(actPhoto(a), 'th sm')}
       <span class="info"><b>${esc(a.task)}</b>
         <div class="meta">${a.date !== todayStr() ? esc(shortDay(a.date)) + ' · ' : ''}Start ${esc(a.start || '?')}${a.section ? ' · ' + esc(a.section) : ''}${isSpv() ? ' · ' + esc(a.by) : ''}</div></span>
       <button class="btn blu sm" onclick="openFinish(${i})">Finish</button>
@@ -2178,10 +2190,9 @@ function openFinish(i) {
   openModal(`
     <div class="mh"><h3>Finish job</h3><button class="x" onclick="closeModal()">✕</button></div>
     <div class="note"><b>${esc(a.task)}</b><br>${esc(dayLabel(a.date))} · start ${esc(a.start || '?')}${a.section ? ' · ' + esc(a.section) : ''}${isSpv() ? ' · ' + esc(a.by) : ''}</div>
-    <div class="pgrid">
-      <div class="pslot"><span>Before</span>${a.before ? `<img src="${esc(a.before)}" referrerpolicy="no-referrer">` : '<div class="pe">–</div>'}<div class="pt">${esc(a.start || '')}</div></div>
-      <label class="pslot"><span>During</span><img id="fP2v" hidden><div class="pe" id="fP2e">+</div><div class="pt" id="fP2t"></div><input id="fP2" type="file" accept="image/*"></label>
-      <label class="pslot"><span>After *</span><img id="fP3v" hidden><div class="pe" id="fP3e">+</div><div class="pt" id="fP3t"></div><input id="fP3" type="file" accept="image/*"></label>
+    <div class="pgrid one">
+      ${actPhoto(a) ? `<div class="pslot"><span>Photo</span><img src="${esc(actPhoto(a))}" referrerpolicy="no-referrer"><div class="pt">${esc(a.start || '')}</div></div>`
+        : '<label class="pslot"><span>Photo *</span><img id="fP3v" hidden><div class="pe" id="fP3e">📷</div><div class="pt" id="fP3t"></div><input id="fP3" type="file" accept="image/*"></label>'}
     </div>
     <div class="seg" id="fSeg">
       <button type="button" data-s="Done" class="on">Done</button>
@@ -2190,7 +2201,7 @@ function openFinish(i) {
     <label>Note<textarea id="fNote" rows="2" placeholder="Optional – e.g. what was done, any problem"></textarea></label>
     <div class="atimes" id="fTimes"></div>
     <button type="button" class="btn full lg" id="fSubmit">Save – finish job</button>`);
-  [['during', '#fP2'], ['after', '#fP3']].forEach(([k, id]) => {
+  [['after', '#fP3']].filter(([, id]) => $(id)).forEach(([k, id]) => {
     $(id).onchange = e => {
       const f = e.target.files[0], p = $(id + 'v');
       if (f) { p.onerror = () => { p.hidden = true; }; p.src = URL.createObjectURL(f); p.hidden = false; FJ.ptime[k] = photoTime(f); }
@@ -2209,15 +2220,15 @@ function openFinish(i) {
 }
 function showFinishTimes() {
   const a = FJ.cur;
-  $('#fTimes').innerHTML = CLOCK_SVG + `<span>Start <b>${esc(a.start || '-')}</b> &nbsp;·&nbsp; Finish <b>${FJ.ptime.after || '-'}</b> <span class="meta">(auto from After photo)</span></span>`;
+  $('#fTimes').innerHTML = CLOCK_SVG + `<span>Start <b>${esc(a.start || '-')}</b> &nbsp;·&nbsp; Finish <b>${FJ.ptime.after || (actPhoto(a) ? 'now' : '-')}</b> <span class="meta">(auto)</span></span>`;
 }
 async function submitFinish() {
-  const a = FJ.cur, fa = $('#fP3').files[0], fd = $('#fP2').files[0];
-  if (!fa) return toast('Add the After photo', 1);
+  const a = FJ.cur, fa = $('#fP3') && $('#fP3').files[0];
+  if (!fa && !actPhoto(a)) return toast('Add the work photo', 1);
   const btn = $('#fSubmit'); btn.disabled = true; btn.textContent = 'Uploading photos...';
   try {
-    const photos = { after: await compress(fa) };
-    if (fd) photos.during = await compress(fd);
+    const photos = {};
+    if (fa) photos.after = await compress(fa);
     btn.textContent = 'Saving...';
     const r = await post({
       action: 'actFinish', row: a.row, task: a.task, status: FJ.status,
@@ -2267,8 +2278,8 @@ function renderActs() {
     <div class="stat r"><small>Issue</small><b>${c('Issue')}</b></div>
     ${isSpv() ? `<div class="stat"><small>Staff</small><b>${new Set(list.map(a => a.by)).size}</b></div>` : ''}`;
   $('#aList').innerHTML = list.map(a => {
-    const ph = PH_KEYS.filter(([k]) => a[k]).map(([k, lbl]) =>
-      `<figure><a href="${esc(a[k])}" target="_blank" rel="noopener"><img src="${esc(a[k])}" loading="lazy" referrerpolicy="no-referrer" alt="${lbl} photo"></a><figcaption>${lbl}</figcaption></figure>`).join('');
+    const ph = actPhotos(a).map(([lbl, u]) =>
+      `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" loading="lazy" referrerpolicy="no-referrer" alt="${lbl} photo"></a><figcaption>${lbl}</figcaption></figure>`).join('');
     const isPj = pt.indexOf(nk(a.task)) > -1;
     return `<div class="acard">
       <div class="ahd">
@@ -2313,7 +2324,7 @@ function shareActsWA() {
     const t = (a.start || a.end) ? (a.start || '?') + '-' + (a.end || '?') : '';
     lines.push('   ' + [multiDay ? a.date : '', t, a.shift, a.section, a.by].filter(Boolean).join(' | '));
     if (a.note) lines.push('   Note: ' + a.note);
-    const ph = a.after || a.during || a.before;
+    const ph = actPhoto(a);
     if (ph) lines.push('   Photo: ' + ph);
   });
   if (!multiDay && S.projects.length) {
@@ -2332,14 +2343,15 @@ function shareActsWA() {
   const pt = projTasks().map(nk);
   const rep = {
     title: 'STEWARD DAILY ACTIVITY',
+    perEntry: true,
     sub: actRange() + (sec ? '  ·  ' + sec : ''),
     summary: 'Total ' + list.length + '  ·  Done ' + c('Done') + '  ·  In progress ' + c('In progress') + '  ·  Issue ' + c('Issue'),
     footer: 'Reported by ' + senderName() + '  ·  ' + nowStamp(),
     entries: list.map(a => ({
       title: a.task + (pt.indexOf(nk(a.task)) > -1 ? ' (weekly)' : ''), status: a.status,
       lines: [[multiDay ? shortDay(a.date) : '', (a.start || a.end) ? (a.start || '?') + '–' + (a.end || '?') : '', a.shift, a.section].filter(Boolean).join('  ·  '), 'By ' + a.by],
-      note: a.note,
-      photos: PH_KEYS.filter(([k]) => a[k]).map(([k, l]) => [l, a[k]])
+      note: a.note, big: true,
+      photos: actPhoto(a) ? [['Photo', actPhoto(a)]] : []
     }))
   };
   waReport(rep, lines.slice(0, 3).concat('', 'Reported by ' + senderName()).join('\n'), lines.join('\n'), $('#aWa'), 'Steward-Activity-' + $('#afFrom').value);
@@ -2360,7 +2372,7 @@ function xlsActs() {
   XLSX.writeFile(wb, 'Steward-Activity-' + $('#afFrom').value + ($('#afTo').value !== $('#afFrom').value ? '_' + $('#afTo').value : '') + '.xlsx');
 }
 document.querySelectorAll('#aSeg button').forEach(b => b.onclick = () => setActStatus(b.dataset.s));
-PH_KEYS.forEach(([k, , id]) => {
+FORM_KEYS.forEach(([k, , id]) => {
   $(id).onchange = e => {
     const f = e.target.files[0], p = $(id + 'v');
     if (f) { p.onerror = () => { p.hidden = true; }; p.src = URL.createObjectURL(f); p.hidden = false; ACT.ptime[k] = photoTime(f); }
