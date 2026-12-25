@@ -1675,12 +1675,11 @@ async function waReport(rep, caption, fullText, btn, fname) {
     const canShare = !!(navigator.canShare && navigator.canShare({ files }));
     openModal(`
       <div class="mh"><h3>WhatsApp report</h3><button class="x" onclick="closeModal()">✕</button></div>
-      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job), daily report jadi keterangan di bawah foto.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
+      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job). Kirim foto dulu, lalu daily report ke grup yang sama supaya report ada di bawah foto.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
       ${rep.perEntry
         ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">${urls.map(u => `<img src="${u}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px">`).join('')}</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.4;background:var(--bg);border-radius:10px;padding:10px;margin:0 0 10px;max-height:220px;overflow:auto">${esc(caption)}</pre>`
         : urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
-      <button type="button" class="btn wa full lg" id="shImg">${rep.perEntry ? 'Kirim Foto + Report ke WhatsApp' : 'Share to WhatsApp'}</button>
-      ${rep.perEntry && canShare ? '<button type="button" class="btn ghost full" id="shSplit" style="margin-top:8px">Report muncul di atas foto? Kirim terpisah (foto dulu)</button>' : ''}
+      <button type="button" class="btn wa full lg" id="shImg">${rep.perEntry ? '1. Kirim Foto ke WhatsApp' : 'Share to WhatsApp'}</button>
       <button type="button" class="btn ghost full" id="shTxt" style="margin-top:8px">Send text only</button>`);
     const step2 = () => {                                // langkah 2: daily report teks di bawah foto
       $('#shImg').outerHTML = '<div class="hint" style="margin:0 0 8px;color:var(--ok,#1f6f54)"><b>✓ Langkah 1 selesai – foto terkirim.</b><br>Langkah 2: tap <b>Kirim Daily Report</b> dan pilih grup yang sama, report masuk di bawah foto.</div>';
@@ -1695,6 +1694,10 @@ async function waReport(rep, caption, fullText, btn, fname) {
     };
     $('#shImg').onclick = async () => {
       if (canShare) {
+        if (rep.perEntry) {                              // foto dulu (tanpa teks), report menyusul di bawahnya
+          try { await navigator.share({ files }); step2(); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 1); }
+          return;
+        }
         try { await navigator.share({ files, text: caption }); closeModal(); }
         catch (e) {
           if (e.name === 'AbortError') return;
@@ -1708,9 +1711,6 @@ async function waReport(rep, caption, fullText, btn, fname) {
         toast('Image downloaded – attach it in WhatsApp');
         window.open('https://wa.me/?text=' + encodeURIComponent(caption), '_blank');
       }
-    };
-    if ($('#shSplit')) $('#shSplit').onclick = async () => {
-      try { await navigator.share({ files }); $('#shSplit').remove(); step2(); } catch (e) { if (e.name !== 'AbortError') toast(e.message, 1); }
     };
     $('#shTxt').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent(fullText), '_blank');
   } catch (e) { toast(e.message, 1); }
