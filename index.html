@@ -605,7 +605,7 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
 <div id="toast"></div>
 
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbxzVhZFbhwYKZKc8Ui2c8DiAAoowoC39D9UYmbTfchxQvI_-DmDwPE-QQADeUI0cNOY/exec';
+const API = 'PASTE_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1653,15 +1653,32 @@ async function waReport(rep, caption, fullText, btn, fname) {
   try {
     const imgs = await loadPhotos(rep.entries.flatMap(e => (e.photos || []).map(x => x[1])));
     btn.textContent = 'Building report...';
-    const blobs = await buildReportImages(rep, imgs);
+    let blobs;
+    if (rep.perEntry) {                                  // foto asli, 1 per job, tanpa kartu report
+      const c = document.createElement('canvas'), ctx = c.getContext('2d');
+      blobs = [];
+      for (const e of rep.entries) {
+        const im = imgs[e.photos[0][1]];
+        if (!im) continue;
+        const k = Math.min(1, 1600 / Math.max(im.naturalWidth || im.width, im.naturalHeight || im.height));
+        c.width = Math.round((im.naturalWidth || im.width) * k); c.height = Math.round((im.naturalHeight || im.height) * k);
+        ctx.drawImage(im, 0, 0, c.width, c.height);
+        const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+        if (b) { b._t = e.title; blobs.push(b); }
+      }
+      if (!blobs.length) { window.open('https://wa.me/?text=' + encodeURIComponent(fullText), '_blank'); return; }
+      caption = fullText.split('\n').filter(l => !/^\s*Photo: /.test(l)).join('\n');
+    } else blobs = await buildReportImages(rep, imgs);
     const safe = t => String(t || '').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40);
-    const files = blobs.map((b, i) => new File([b], (rep.perEntry ? (i + 1) + '-' + safe(rep.entries[i].title) : fname + (blobs.length > 1 ? '-' + (i + 1) : '')) + '.jpg', { type: 'image/jpeg' }));
+    const files = blobs.map((b, i) => new File([b], (rep.perEntry ? (i + 1) + '-' + safe(b._t) : fname + (blobs.length > 1 ? '-' + (i + 1) : '')) + '.jpg', { type: 'image/jpeg' }));
     const urls = files.map(f => URL.createObjectURL(f));
     const canShare = !!(navigator.canShare && navigator.canShare({ files }));
     openModal(`
       <div class="mh"><h3>WhatsApp report</h3><button class="x" onclick="closeModal()">✕</button></div>
-      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job). Setelah foto terkirim, kirim daily report-nya.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
-      ${urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
+      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job) + daily report sebagai keterangan di bawahnya.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
+      ${rep.perEntry
+        ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">${urls.map(u => `<img src="${u}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px">`).join('')}</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.4;background:var(--bg);border-radius:10px;padding:10px;margin:0 0 10px;max-height:220px;overflow:auto">${esc(caption)}</pre>`
+        : urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
       <button type="button" class="btn wa full lg" id="shImg">Share to WhatsApp</button>
       <button type="button" class="btn ghost full" id="shTxt" style="margin-top:8px">Send text only</button>`);
     const step2 = () => {                                // langkah 2: daily report teks di bawah foto
@@ -1670,7 +1687,7 @@ async function waReport(rep, caption, fullText, btn, fname) {
     };
     $('#shImg').onclick = async () => {
       if (canShare) {
-        try { await navigator.share(rep.perEntry ? { files } : { files, text: caption }); rep.perEntry ? step2() : closeModal(); }
+        try { await navigator.share({ files, text: caption }); closeModal(); }
         catch (e) {
           if (e.name === 'AbortError') return;
           try { await navigator.share({ files }); rep.perEntry ? step2() : closeModal(); } catch (e2) { if (e2.name !== 'AbortError') toast(e2.message, 1); }
