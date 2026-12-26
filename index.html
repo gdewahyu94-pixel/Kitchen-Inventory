@@ -605,7 +605,7 @@ label.gal{display:block;text-align:center;font-size:13px;color:var(--pri);text-d
 <div id="toast"></div>
 
 <script>
-const API = 'https://script.google.com/macros/s/AKfycbxzVhZFbhwYKZKc8Ui2c8DiAAoowoC39D9UYmbTfchxQvI_-DmDwPE-QQADeUI0cNOY/exec';
+const API = 'PASTE_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1675,27 +1675,32 @@ async function waReport(rep, caption, fullText, btn, fname) {
     const canShare = !!(navigator.canShare && navigator.canShare({ files }));
     openModal(`
       <div class="mh"><h3>WhatsApp report</h3><button class="x" onclick="closeModal()">✕</button></div>
-      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job) + daily report sebagai keterangan di bawahnya.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
+      <div class="hint" style="margin:0 0 10px">${canShare ? 'Tap <b>Share to WhatsApp</b>, choose WhatsApp, then choose the group.' : 'On this device the image is downloaded first – attach it in WhatsApp Web.'}${rep.perEntry ? ' ' + files.length + ' foto (1 per job), daily report jadi keterangan di bawah foto.' : files.length > 1 ? ' ' + files.length + ' pages.' : ''}</div>
       ${rep.perEntry
         ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">${urls.map(u => `<img src="${u}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px">`).join('')}</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.4;background:var(--bg);border-radius:10px;padding:10px;margin:0 0 10px;max-height:220px;overflow:auto">${esc(caption)}</pre>`
         : urls.map(u => `<img src="${u}" alt="Report" style="width:100%;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;display:block">`).join('')}
-      <button type="button" class="btn wa full lg" id="shImg">Share to WhatsApp</button>
+      ${rep.perEntry && canShare && files.length > 1
+        ? `<button type="button" class="btn wa full lg" id="shA">1. Kirim ${files.length - 1} foto</button>
+           <button type="button" class="btn wa full lg" id="shB" style="margin-top:8px" disabled>2. Kirim foto terakhir + Daily Report</button>`
+        : `<button type="button" class="btn wa full lg" id="shImg">${rep.perEntry ? 'Kirim Foto + Daily Report' : 'Share to WhatsApp'}</button>`}
       <button type="button" class="btn ghost full" id="shTxt" style="margin-top:8px">Send text only</button>`);
-    const step2 = () => {                                // langkah 2: daily report teks di bawah foto
-      $('#shImg').outerHTML = '<div class="hint" style="margin:0 0 8px;color:var(--ok,#1f6f54)"><b>✓ Foto terkirim.</b> Lanjut kirim daily report ke grup yang sama.</div>';
-      const t = $('#shTxt'); t.className = 'btn wa full lg'; t.textContent = 'Kirim Daily Report';
+    // report = keterangan (caption) yang menempel di foto terakhir -> selalu di bawah foto
+    const shareOne = async (fl, txt) => {
+      try { await navigator.share(txt ? { files: fl, text: txt } : { files: fl }); return true; }
+      catch (e) { if (e.name !== 'AbortError') toast(e.message, 1); return false; }
     };
-    $('#shImg').onclick = async () => {
-      if (canShare) {
-        try { await navigator.share({ files, text: caption }); closeModal(); }
-        catch (e) {
-          if (e.name === 'AbortError') return;
-          try { await navigator.share({ files }); rep.perEntry ? step2() : closeModal(); } catch (e2) { if (e2.name !== 'AbortError') toast(e2.message, 1); }
+    if ($('#shA')) {
+      $('#shA').onclick = async () => {
+        if (await shareOne(files.slice(0, -1))) {
+          $('#shA').outerHTML = '<div class="hint" style="margin:0 0 8px;color:#1f6f54"><b>✓ ' + (files.length - 1) + ' foto terkirim.</b> Sekarang kirim foto terakhir + report ke grup yang sama.</div>';
+          $('#shB').disabled = false;
         }
-      } else if (rep.perEntry) {
-        files.forEach((f, i) => { const a = document.createElement('a'); a.href = urls[i]; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
-        toast('Foto terunduh – kirim di WhatsApp, lalu tap Kirim Daily Report'); step2();
-      } else {
+      };
+      $('#shB').onclick = async () => { if (await shareOne(files.slice(-1), caption)) closeModal(); };
+    }
+    if ($('#shImg')) $('#shImg').onclick = async () => {
+      if (canShare) { if (await shareOne(files, caption)) closeModal(); }
+      else {
         files.forEach((f, i) => { const a = document.createElement('a'); a.href = urls[i]; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
         toast('Image downloaded – attach it in WhatsApp');
         window.open('https://wa.me/?text=' + encodeURIComponent(caption), '_blank');
@@ -2325,6 +2330,7 @@ async function printActs() {
 }
 /* ---------- DAILY REPORT STEWARD (WhatsApp: foto di atas, report di bawah) ---------- */
 const DR_FIELDS = [
+  ['drIn', 'Barang masuk (goods received)', ''],
   ['drStaff', 'Staff issue', ''],
   ['drEq', 'Equipment issue', ''],
   ['drWaste', 'Waste product', ''],
@@ -2366,7 +2372,9 @@ function shareActsWA() {
       <label>Supervisor morning<input id="drSpvM" value="${esc(spvM)}" placeholder="-"></label>
       <label>Supervisor afternoon<input id="drSpvA" value="${esc(spvA)}" placeholder="-"></label>
     </div>
-    ${DR_FIELDS.map(([id, l, def]) => `<label>${l}<textarea id="${id}" rows="${id === 'drSauce' ? 4 : 2}" placeholder="-">${esc(val(id, def))}</textarea></label>`).join('')}
+    ${DR_FIELDS.map(([id, l, def]) => `<label>${l}<textarea id="${id}" rows="${id === 'drSauce' ? 4 : 2}" placeholder="-">${esc(val(id, def))}</textarea></label>`
+      + (id === 'drIn' ? `<div class="flabel">Foto barang masuk (opsional)</div><input id="drInPh" type="file" accept="image/*" data-cam>`
+        : id === 'drSauce' ? `<div class="flabel">Foto sauce dish (opsional)</div><input id="drSaucePh" type="file" accept="image/*" data-cam>` : '')).join('')}
     <button type="button" class="btn wa full lg" id="drGo" style="margin-top:6px">Lanjut – siapkan foto &amp; report</button>`);
   const save = () => {
     const o = { spvM: $('#drSpvM').value, spvA: $('#drSpvA').value };
@@ -2375,10 +2383,16 @@ function shareActsWA() {
     return o;
   };
   $('#sheet').addEventListener('input', () => save());
+  if (typeof enhanceCams === 'function') enhanceCams($('#sheet'));
   $('#drGo').onclick = async () => {
     const o = save(), go = $('#drGo');
+    const extra = [];                                              // foto tambahan: barang masuk, sauce dish (paling akhir)
+    for (const [id, t] of [['drInPh', 'Goods Received'], ['drSaucePh', 'Total Sauce Dish']]) {
+      const f = $('#' + id) && $('#' + id).files[0];
+      if (f) { try { go.textContent = 'Memproses foto...'; extra.push({ title: t, status: 'Done', lines: [], note: '', photos: [['Photo', await compress(f)]] }); } catch (e) { toast(t + ': ' + e.message, 1); } }
+    }
     const rows = t => String(t || '').split('\n').filter(x => x.trim()).map(x => ({ sub: /^\s+/.test(x), t: x.trim().replace(/^([-•*]|\d+[.)])\s*/, '').trim() })).filter(x => x.t && x.t !== '-');
-    const secs = ['drStaff', 'drEq', 'drWaste', 'drNote'].map(id => rows(o[id]));
+    const secs = ['drStaff', 'drEq', 'drWaste', 'drNote', 'drIn'].map(id => rows(o[id]));
     const sauce = rows(o.drSauce).map(x => {                       // nama outlet tidak diterjemahkan
       const m = x.t.match(/^([^:]+?)\s*:\s*(\d+)?\s*(?:pcs)?\s*(.*)$/i);
       return m ? { sub: x.sub, name: m[1].trim(), qty: m[2] || '', rest: (m[3] || '').trim().replace(/^\((.*)\)$/, '$1').trim() } : { sub: x.sub, name: x.t, qty: '', rest: '' };
@@ -2416,6 +2430,7 @@ function shareActsWA() {
       if (!idxs.length) L.push('-');
       else idxs.forEach((k, j) => L.push((idxs.length > 1 ? (j + 1) + '. ' : '') + cap(en[k])));
     };
+    block('Goods Received', secI[4]);
     block('Staff Issue', secI[0]);
     block('Equipment Issue', secI[1]);
     block('Waste Product', secI[2]);
@@ -2432,7 +2447,7 @@ function shareActsWA() {
     const text = L.join('\n');
     const rep = {
       title: 'STEWARD DAILY ACTIVITY', perEntry: true, sub: enDate(d), summary: '', footer: '',
-      entries: list.map(a => ({ title: a.task, status: a.status, lines: [], note: '', photos: actPhoto(a) ? [['Photo', actPhoto(a)]] : [] }))
+      entries: list.map(a => ({ title: a.task, status: a.status, lines: [], note: '', photos: actPhoto(a) ? [['Photo', actPhoto(a)]] : [] })).concat(extra)
     };
     closeModal();
     waReport(rep, text, text, $('#aWa'), 'Steward-Daily-Activity-' + d);
